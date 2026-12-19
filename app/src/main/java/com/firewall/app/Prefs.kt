@@ -6,7 +6,6 @@ object Prefs {
     private const val FILE = "firewall_prefs"
     private const val KEY_BLOCKED = "blocked"
     private const val KEY_RUNNING = "running"
-    private const val KEY_WG_CONFIG = "wg_config"
 
     private fun sp(c: Context) = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -21,12 +20,5 @@ object Prefs {
 
     fun setRunning(c: Context, v: Boolean) {
         sp(c).edit().putBoolean(KEY_RUNNING, v).apply()
-    }
-
-    /** نص ملف WireGuard المستورد (يُحفظ داخل مساحة التطبيق الخاصة فقط). */
-    fun getWgConfig(c: Context): String? = sp(c).getString(KEY_WG_CONFIG, null)
-
-    fun setWgConfig(c: Context, text: String?) {
-        sp(c).edit().putString(KEY_WG_CONFIG, text).apply()
     }
 }

@@ -1,7 +1,6 @@
 package com.firewall.app
 
 import android.Manifest
-import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -10,7 +9,6 @@ import android.graphics.drawable.GradientDrawable
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -25,13 +23,11 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
-import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
@@ -53,34 +49,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var adapter: BaseAdapter
     private lateinit var fwStatus: TextView
     private lateinit var fwToggle: Button
-    private lateinit var pvStatus: TextView
-    private lateinit var pvToggle: Button
-    private lateinit var pvFile: TextView
-    private lateinit var pvIp: TextView
-    private lateinit var fwScreen: View
-    private lateinit var pvScreen: View
-    private lateinit var tabFw: Button
-    private lateinit var tabPv: Button
-
-    private var afterConsent: (() -> Unit)? = null
 
     private val consentLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-            if (r.resultCode == RESULT_OK) afterConsent?.invoke()
-            afterConsent = null
-        }
-
-    private val pickConfig =
-        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) {
-                try {
-                    val text = contentResolver.openInputStream(uri)
-                        ?.bufferedReader()?.use { it.readText() }.orEmpty()
-                    importConfig(text)
-                } catch (e: Exception) {
-                    toast("تعذّرت قراءة الملف")
-                }
-            }
+            if (r.resultCode == RESULT_OK) startFirewall()
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -177,7 +149,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, dp(12), 0)
             addView(text("جدار الحماية", 22f, Color.WHITE, true))
-            addView(text("تحكّم بالإنترنت وأخفِ هويتك", 13f, cMuted))
+            addView(text("تحكّم بوصول التطبيقات إلى الإنترنت", 13f, cMuted))
         }
         root.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -185,56 +157,22 @@ class MainActivity : AppCompatActivity() {
             addView(logo, LinearLayout.LayoutParams(dp(52), dp(52)))
             addView(titles)
         })
-        root.addView(gap(12))
+        root.addView(gap(14))
 
-        // التبويبات
-        tabFw = button("🧱  الجدار", cAccent) { selectTab(0) }
-        tabPv = button("🕶️  الخصوصية", cCard) { selectTab(1) }
-        root.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(tabFw, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(6) })
-            addView(tabPv, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(6) })
-        })
-        root.addView(gap(12))
-
-        fwScreen = buildFirewallScreen()
-        pvScreen = buildPrivacyScreen()
-        val frame = FrameLayout(this).apply {
-            addView(fwScreen)
-            addView(pvScreen)
-        }
-        root.addView(frame, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-
-        setContentView(root)
-        selectTab(0)
-        refreshUi()
-    }
-
-    private fun selectTab(i: Int) {
-        fwScreen.visibility = if (i == 0) View.VISIBLE else View.GONE
-        pvScreen.visibility = if (i == 1) View.VISIBLE else View.GONE
-        tabFw.background = rounded(if (i == 0) cAccent else cCard, 14)
-        tabPv.background = rounded(if (i == 1) cAccent else cCard, 14)
-    }
-
-    private fun buildFirewallScreen(): View {
-        val screen = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        }
-
+        // بطاقة الحالة وزر التشغيل
         fwStatus = text("", 16f, cText, true).apply { gravity = Gravity.CENTER }
         fwToggle = button("تشغيل الجدار", cAccent) { onToggleFirewall() }
-        screen.addView(card(
+        root.addView(card(
             fwStatus, gap(10),
-            fwToggle.also { it.layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)) },
+            fwToggle.also {
+                it.layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(52))
+            },
             gap(6),
             text("فعّل المفتاح بجانب أي تطبيق لقطع الإنترنت عنه.", 12f, cMuted)
         ))
 
+        // البحث
         val search = EditText(this).apply {
             hint = "ابحث عن تطبيق..."
             setHintTextColor(cMuted)
@@ -257,8 +195,9 @@ class MainActivity : AppCompatActivity() {
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             })
         }
-        screen.addView(search, matchWrap().apply { bottomMargin = dp(8) })
+        root.addView(search, matchWrap().apply { bottomMargin = dp(8) })
 
+        // قائمة التطبيقات
         val list = ListView(this).apply {
             divider = null
             clipToPadding = false
@@ -297,110 +236,22 @@ class MainActivity : AppCompatActivity() {
             }
         }
         list.adapter = adapter
-        screen.addView(list, LinearLayout.LayoutParams(
+        root.addView(list, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        return screen
+
+        setContentView(root)
+        refreshUi()
     }
 
-    private fun buildPrivacyScreen(): View {
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, dp(24))
-        }
-
-        pvStatus = text("", 16f, cText, true).apply { gravity = Gravity.CENTER }
-        pvToggle = button("تشغيل إخفاء الـ IP", cAccent) { onTogglePrivacy() }
-        content.addView(card(
-            pvStatus, gap(10),
-            pvToggle.also { it.layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)) }
-        ))
-
-        pvFile = text("", 14f, cMuted)
-        content.addView(card(
-            text("1) ملف خادم VPN", 15f, Color.WHITE, true),
-            gap(4), pvFile, gap(10),
-            LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                addView(button("استيراد ملف .conf", Color.parseColor("#1F2C4A")) {
-                    pickConfig.launch(arrayOf("*/*"))
-                }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(6) })
-                addView(button("لصق الإعدادات", Color.parseColor("#1F2C4A")) { showPasteDialog() },
-                    LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginStart = dp(6) })
-            }
-        ))
-
-        pvIp = text("عنوان IP الحالي: لم يُفحص بعد", 14f, cText)
-        content.addView(card(
-            text("2) تحقّق من عنوانك", 15f, Color.WHITE, true),
-            gap(4), pvIp,
-            text("عند الضغط يتصل التطبيق بخدمة api.ipify.org ليعرف عنوانك العام.", 12f, cMuted),
-            gap(10),
-            button("افحص IP الآن", Color.parseColor("#1F2C4A")) { checkIp() }.also {
-                it.layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(46))
-            }
-        ))
-
-        content.addView(card(
-            text("كيف تعمل الميزة؟", 15f, Color.WHITE, true), gap(4),
-            text("تمرّ كل اتصالات هاتفك عبر نفق مشفّر (WireGuard) إلى خادم VPN تختاره أنت. " +
-                    "تظهر للمواقع عنوان IP الخادم بدل عنوانك، ويرى مزوّد الإنترنت اتصالاً مشفّراً " +
-                    "فقط ولا يعرف المواقع التي تزورها.", 13f, cMuted)
-        ))
-
-        content.addView(card(
-            text("⚠️ أمور يجب أن تعرفها", 15f, Color.WHITE, true), gap(4),
-            text(
-                "• إخفاء الـ IP يحتاج خادماً خارجياً؛ لا يمكن لأي تطبيق إخفاءه بدونه. " +
-                        "احصل على ملف إعدادات WireGuard (.conf) من مزوّد VPN تثق به " +
-                        "(مثل Proton VPN أو Mullvad أو Cloudflare WARP). بعضها مجاني وبعضها مدفوع.\n\n" +
-                        "• مزوّد الـ VPN نفسه يستطيع رؤية نشاطك، فاختر مزوّداً موثوقاً ولا يحفظ السجلات.\n\n" +
-                        "• هذا يخفي الموقع التقريبي المستنتج من الـ IP فقط. موقع GPS تعرفه التطبيقات " +
-                        "التي منحتها إذن الموقع ولا يخفيه أي VPN، لذلك راجع أذونات الموقع.\n\n" +
-                        "• لا يعمل مع الجدار في الوقت نفسه، لأن أندرويد يسمح بـ VPN واحد فقط؛ " +
-                        "تشغيل أحدهما يوقف الآخر.\n\n" +
-                        "• تأكد أن ملفك يحتوي سطر DNS حتى لا تتسرّب طلبات DNS إلى مزوّد الإنترنت.",
-                13f, cMuted
-            ),
-            gap(10),
-            button("فتح إعدادات الموقع", Color.parseColor("#1F2C4A")) {
-                startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-            }.also {
-                it.layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(46))
-            }
-        ))
-
-        return ScrollView(this).apply {
-            isFillViewport = false
-            addView(content)
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        }
-    }
-
-    // ───────────────────────── الحالة والتحديث ─────────────────────────
+    // ───────────────────────── الحالة ─────────────────────────
 
     private fun refreshUi() {
-        val fwOn = Prefs.isRunning(this)
-        fwStatus.text = if (fwOn) "● الجدار يعمل — محظور ${blocked.size} تطبيق"
+        val on = Prefs.isRunning(this)
+        fwStatus.text = if (on) "● الجدار يعمل — محظور ${blocked.size} تطبيق"
         else "○ الجدار متوقف (${blocked.size} تطبيق محدد)"
-        fwStatus.setTextColor(if (fwOn) cOk else cBad)
-        fwToggle.text = if (fwOn) "إيقاف الجدار" else "تشغيل الجدار"
-        fwToggle.background = rounded(if (fwOn) cBad else cAccent, 14)
-
-        val pvOn = PrivacyTunnel.isUp(this)
-        pvStatus.text = if (pvOn) "● الـ IP مخفي — الاتصال مشفّر" else "○ إخفاء الـ IP متوقف"
-        pvStatus.setTextColor(if (pvOn) cOk else cBad)
-        pvToggle.text = if (pvOn) "إيقاف الإخفاء" else "تشغيل إخفاء الـ IP"
-        pvToggle.background = rounded(if (pvOn) cBad else cAccent, 14)
-
-        val cfg = Prefs.getWgConfig(this)
-        pvFile.text = if (cfg.isNullOrBlank()) "لم يتم استيراد أي ملف بعد."
-        else if (!cfg.contains("DNS", ignoreCase = true))
-            "تم استيراد ملف ✓ — تنبيه: لا يحتوي سطر DNS."
-        else "تم استيراد ملف ✓"
+        fwStatus.setTextColor(if (on) cOk else cBad)
+        fwToggle.text = if (on) "إيقاف الجدار" else "تشغيل الجدار"
+        fwToggle.background = rounded(if (on) cBad else cAccent, 14)
     }
 
     // ───────────────────────── الجدار ─────────────────────────
@@ -416,116 +267,15 @@ class MainActivity : AppCompatActivity() {
             toast("اختر تطبيقاً واحداً على الأقل لحظره")
             return
         }
-        requestVpnThen { startFirewall() }
+        val consent = VpnService.prepare(this)
+        if (consent != null) consentLauncher.launch(consent) else startFirewall()
     }
 
     private fun startFirewall() {
-        // أندرويد يسمح بـ VPN واحد فقط: أوقف نفق الخصوصية أولاً
-        Thread {
-            try { if (PrivacyTunnel.isUp(this)) PrivacyTunnel.down(this) } catch (_: Exception) {}
-            runOnUiThread {
-                Prefs.setBlocked(this, blocked)
-                val i = Intent(this, FirewallService::class.java)
-                if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
-                window.decorView.postDelayed({ refreshUi() }, 600)
-            }
-        }.start()
-    }
-
-    // ───────────────────────── إخفاء الـ IP ─────────────────────────
-
-    private fun onTogglePrivacy() {
-        if (PrivacyTunnel.isUp(this)) {
-            Thread {
-                try { PrivacyTunnel.down(this) } catch (_: Exception) {}
-                runOnUiThread { refreshUi() }
-            }.start()
-            return
-        }
-        val cfg = Prefs.getWgConfig(this)
-        if (cfg.isNullOrBlank()) {
-            toast("استورد ملف إعدادات WireGuard أولاً")
-            return
-        }
-        requestVpnThen { startPrivacy(cfg) }
-    }
-
-    private fun startPrivacy(cfg: String) {
-        if (Prefs.isRunning(this)) {
-            startService(Intent(this, FirewallService::class.java)
-                .setAction(FirewallService.ACTION_STOP))
-        }
-        pvStatus.text = "… جارٍ الاتصال"
-        Thread {
-            var error: String? = null
-            try {
-                PrivacyTunnel.up(this, cfg)
-            } catch (e: Exception) {
-                error = e.message ?: e.javaClass.simpleName
-            }
-            runOnUiThread {
-                refreshUi()
-                if (error != null) toast("فشل الاتصال: $error")
-            }
-        }.start()
-    }
-
-    private fun importConfig(text: String) {
-        try {
-            PrivacyTunnel.validate(text)
-            Prefs.setWgConfig(this, text)
-            toast("تم استيراد الملف بنجاح")
-        } catch (e: Exception) {
-            toast("الملف غير صالح: ${e.message ?: "تحقق من أنه ملف WireGuard"}")
-        }
-        refreshUi()
-    }
-
-    private fun showPasteDialog() {
-        val input = EditText(this).apply {
-            hint = "[Interface]\nPrivateKey = ...\nAddress = ...\nDNS = ...\n\n[Peer]\n..."
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            minLines = 8
-            gravity = Gravity.TOP or Gravity.START
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-        }
-        AlertDialog.Builder(this)
-            .setTitle("الصق إعدادات WireGuard")
-            .setView(input)
-            .setPositiveButton("حفظ") { _, _ -> importConfig(input.text.toString()) }
-            .setNegativeButton("إلغاء", null)
-            .show()
-    }
-
-    private fun checkIp() {
-        pvIp.text = "عنوان IP الحالي: … جارٍ الفحص"
-        Thread {
-            val ip = try {
-                val c = URL("https://api.ipify.org").openConnection().apply {
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                }
-                c.getInputStream().bufferedReader().use { it.readText().trim() }
-            } catch (_: Exception) {
-                null
-            }
-            runOnUiThread {
-                pvIp.text = if (ip != null) "عنوان IP الحالي: $ip"
-                else "تعذّر الفحص — تأكد من الاتصال بالإنترنت"
-            }
-        }.start()
-    }
-
-    // ───────────────────────── موافقة VPN ─────────────────────────
-
-    private fun requestVpnThen(action: () -> Unit) {
-        val consent = VpnService.prepare(this)
-        if (consent != null) {
-            afterConsent = action
-            consentLauncher.launch(consent)
-        } else {
-            action()
-        }
+        Prefs.setBlocked(this, blocked)
+        val i = Intent(this, FirewallService::class.java)
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+        window.decorView.postDelayed({ refreshUi() }, 600)
     }
 
     override fun onResume() {
